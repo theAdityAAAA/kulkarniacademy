@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, Camera, CheckCircle2, Clock, Maximize, Shiel
 import { checkFile, friendlyError, supabase, uploadFile } from './supabase';
 import { Notice } from './shared';
 import { dateTimeLabel } from './time';
+import UntimedTest from './UntimedTest';
 
 export const LEVELS = { 1: 'Easy', 2: 'Medium', 3: 'Hard' };
 export const questionImageUrl = (path) => supabase.storage.from('question-images').getPublicUrl(path).data.publicUrl;
@@ -106,6 +107,8 @@ export default function TestRunner({ test, onClose, bestBefore = -1 }) {
   answerRef.current = { choice, number: numberAnswer, text: writtenText, photos };
 
   const running = view?.status === 'in_progress';
+  const untimed = view?.mode === 'untimed';          // no timer: all questions, submit when ready
+  const untimedTest = test.timed === false;           // (before starting, from the test itself)
   const question = view?.question;
 
   const apply = useCallback((next) => {
@@ -116,7 +119,7 @@ export default function TestRunner({ test, onClose, bestBefore = -1 }) {
     setPhotos([]);
     submitting.current = false;
     setError(''); // the answer went through: clear any connection message
-    if (next?.status === 'in_progress') setDeadline(Date.now() + next.question.seconds_left * 1000);
+    if (next?.status === 'in_progress' && next.question) setDeadline(Date.now() + next.question.seconds_left * 1000);
     if (next?.status === 'finished') { leaveFullscreen(); monitorRef.current?.stop(); monitorRef.current = null; }
   }, []);
 
@@ -175,10 +178,10 @@ export default function TestRunner({ test, onClose, bestBefore = -1 }) {
 
   // Time's up: send whatever is selected (or nothing).
   useEffect(() => {
-    if (!running) return undefined;
+    if (!running || untimed) return undefined;
     const id = setInterval(() => { if (Date.now() >= deadline && Date.now() >= retryAt.current) submit(true); }, 300);
     return () => clearInterval(id);
-  }, [running, deadline, submit]);
+  }, [running, untimed, deadline, submit]);
 
   // Leaving full screen or switching tab/app counts as an exit.
   useEffect(() => {
@@ -245,9 +248,15 @@ export default function TestRunner({ test, onClose, bestBefore = -1 }) {
       <span className="eyebrow">{test.subject.toUpperCase()} TEST</span>
       <h1>{test.title}</h1>
       <ul className="rules">
-        <li><strong>{test.question_count} question{test.question_count === 1 ? '' : 's'}</strong>, one at a time.</li>
-        <li><strong>Every question has its own timer.</strong> When it runs out, your selected answer is sent automatically.</li>
-        <li><strong>No going back</strong> to earlier questions.</li>
+        {untimedTest ? <>
+          <li><strong>{test.question_count} question{test.question_count === 1 ? '' : 's'}, no time limit.</strong> Answer them in any order and change your answers as often as you like.</li>
+          <li><strong>Your answers are saved as you go.</strong> When you’ve finished, press <strong>Submit test</strong>.</li>
+          <li><strong>The test closes {dateTimeLabel(test.closes_at)}.</strong> If you haven’t submitted by then, it hands itself in.</li>
+        </> : <>
+          <li><strong>{test.question_count} question{test.question_count === 1 ? '' : 's'}</strong>, one at a time.</li>
+          <li><strong>Every question has its own timer.</strong> When it runs out, your selected answer is sent automatically.</li>
+          <li><strong>No going back</strong> to earlier questions.</li>
+        </>}
         <li><strong>Stay on this screen.</strong> Leaving full screen or switching apps is recorded. After {test.max_exits} times, the test submits itself.</li>
         <li><strong>Written questions:</strong> type your answer and/or take a photo of your working. Adding a photo doesn’t count as leaving.</li>
         <li><strong>One attempt only.</strong> Work on your own, with paper and pencil ready.</li>
@@ -264,7 +273,11 @@ export default function TestRunner({ test, onClose, bestBefore = -1 }) {
       <button className="btn btn-primary btn-wide btn-big" onClick={start} disabled={busy || !cameraReady}><Maximize size={19}/>{busy ? 'Starting…' : test.attempt ? 'Continue test' : 'Start test'}</button>
     </div>}
 
-    {running && <div className="runner-card runner-question">
+    {running && untimed && <UntimedTest key={view.attempt_id} view={view} test={test} rpc={rpc} onFinished={apply} questionImageUrl={questionImageUrl}
+      onPhotoPickStart={() => { pickingUntil.current = Date.now() + 180000; monitorRef.current?.pause(180000); }}
+      onPhotoPickEnd={() => { pickingUntil.current = Date.now() + 3000; monitorRef.current?.resume(); }}/>}
+
+    {running && !untimed && <div className="runner-card runner-question">
       <div className="q-top">
         <span className="q-count">Question {view.position} of {view.total}</span>
         <Timer key={question.id} deadline={deadline} limit={question.time_limit}/>
@@ -316,7 +329,7 @@ export default function TestRunner({ test, onClose, bestBefore = -1 }) {
       <div className="runner-card runner-center">
         <span className="runner-icon warn"><AlertTriangle size={30}/></span>
         <h2 id="exit-warning-title">You left the test ({warning.exits} of {warning.max})</h2>
-        <p className="muted">Your timer kept running. If you leave {warning.max - warning.exits} more time{warning.max - warning.exits === 1 ? '' : 's'}, the test will submit itself.</p>
+        <p className="muted">{untimed ? 'Your test is still open.' : 'Your timer kept running.'} If you leave {warning.max - warning.exits} more time{warning.max - warning.exits === 1 ? '' : 's'}, the test will submit itself.</p>
         <button className="btn btn-primary btn-big" onClick={() => { setWarning(null); if (canFullscreen()) enterFullscreen(); }}><CheckCircle2 size={19}/>Back to my test</button>
       </div>
     </div>}

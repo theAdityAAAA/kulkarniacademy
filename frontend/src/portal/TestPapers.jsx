@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, CalendarClock, Check, ChevronDown, ClipboardList, Copy, FilePlus2, Lightbulb, Lock, Pencil, PenLine, RotateCcw, Send, Shuffle, Trash2, Upload, Video, X } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Check, ChevronDown, ClipboardList, Clock, Copy, FilePlus2, Lightbulb, Lock, Pencil, PenLine, RotateCcw, Send, Shuffle, Trash2, Upload, Video, X } from 'lucide-react';
 import { firstOf, must, supabase } from './supabase';
 import { Empty, FileLink, Notice, TEST_SUBJECTS, useAction } from './shared';
 import { dateTimeLabel, timeLabel as timeOnly } from './time';
@@ -70,7 +70,7 @@ function MarkWritten({ row, onMarked }) {
   </form>;
 }
 
-function AttemptDetail({ attempt, reload }) {
+function AttemptDetail({ attempt, reload, timed = true }) {
   const [rows, setRows] = useState(null);
   const { error, run } = useAction();
   const load = () => run(async () => setRows(must(await supabase.from('attempt_answers').select('*, questions(prompt, kind, options, correct_option, correct_number, marks, explanation)').eq('attempt_id', attempt.id).order('position'))));
@@ -105,7 +105,7 @@ function AttemptDetail({ attempt, reload }) {
           <td>{r.position}</td>
           <td className="answers-prompt">{q.prompt}</td>
           <td>{cell}</td>
-          <td>{secs != null ? `${secs}s / ${r.time_limit_seconds}s` : r.timed_out ? `— / ${r.time_limit_seconds}s` : ''}</td>
+          <td>{!timed ? (r.answered_at ? 'answered' : '—') : secs != null ? `${secs}s / ${r.time_limit_seconds}s` : r.timed_out ? `— / ${r.time_limit_seconds}s` : ''}</td>
         </tr>;
       })}</tbody>
     </table>
@@ -232,7 +232,7 @@ function AttemptBlock({ test, label, reload, now, latest }) {
       {a.finish_reason === 'exits' && <span className="badge badge-warn">Auto-submitted after {a.exits} exits</span>}
     </div>}
     {a && test.monitoring && <MonitorReport attempt={a}/>}
-    {a && <AttemptDetail attempt={a} reload={reload}/>}
+    {a && <AttemptDetail attempt={a} reload={reload} timed={test.timed !== false}/>}
     <Notice>{error}</Notice>
     {a && latest && <button className="link-btn" onClick={reset} disabled={busy}><RotateCcw size={15}/>Reset this attempt (technical problem)</button>}
   </div>;
@@ -254,7 +254,7 @@ export function ResultGroup({ tests, student, count, reload, now, title = null, 
   const giveAgain = (opens, closes) => run(async () => {
     must(await supabase.from('tests').insert({
       student_id: latest.student_id, paper_id: latest.paper_id, title: latest.title, subject: latest.subject, topics: latest.topics ?? [],
-      grade: latest.grade, question_count: count, max_exits: latest.max_exits, monitoring: latest.monitoring ?? false,
+      grade: latest.grade, question_count: count, max_exits: latest.max_exits, monitoring: latest.monitoring ?? false, timed: latest.timed ?? true,
       opens_at: opens.toISOString(), closes_at: closes.toISOString(), attempt_no: latest.attempt_no + 1, retake_of: root.id,
     }));
     setForm(null); setOpen(true);
@@ -309,6 +309,7 @@ function AssignForm({ paper, count, students, assigned, reload, fixedStudent = n
       must(await supabase.from('tests').insert(form.studentIds.map((id) => ({
         student_id: id, paper_id: paper.id, title: paper.title, subject: paper.subject, topics: [], grade: paper.grade,
         question_count: count, opens_at: opens.toISOString(), closes_at: closes.toISOString(), max_exits: 3, monitoring: paper.monitoring ?? false,
+        timed: paper.timed ?? true,
       }))));
       setSaved(`Given to ${fixedStudent ? fixedStudent.full_name.split(' ')[0] : `${form.studentIds.length} student${form.studentIds.length > 1 ? 's' : ''}`}. They’ll see it in their portal.`);
       if (!fixedStudent) setForm((f) => ({ ...f, studentIds: [] }));
@@ -326,7 +327,9 @@ function AssignForm({ paper, count, students, assigned, reload, fixedStudent = n
       <label>Opens <span className="optional">(your time)</span><input type="datetime-local" value={form.opens} onChange={(e) => setForm((f) => ({ ...f, opens: e.target.value }))} required/></label>
       <label>Closes <span className="optional">(answers shown after)</span><input type="datetime-local" value={form.closes} onChange={(e) => setForm((f) => ({ ...f, closes: e.target.value }))} required/></label>
     </div>
-    <p className="hint">All {count} questions, in your order, one at a time with their timers. Leaving full screen 3 times submits the test.</p>
+    <p className="hint">{paper.timed === false
+      ? `All ${count} questions with no time limit: they answer in any order and submit when ready (or it hands itself in when the test closes).`
+      : `All ${count} questions, one at a time with their timers.`} Leaving full screen 3 times submits the test.</p>
     <Notice>{error}</Notice>
     <Notice kind="success">{saved}</Notice>
     <button className="btn btn-primary" disabled={busy}><Send size={16}/>{busy ? 'Saving…' : fixedStudent ? `Give to ${fixedStudent.full_name.split(' ')[0]}` : 'Give test'}</button>
@@ -359,7 +362,7 @@ export function PaperView({ paper, questions, tests, students, reload, now, onBa
   const removeQuestion = (q, i) => { if (confirm(`Remove question ${i + 1}?`)) run(async () => { must(await supabase.from('questions').delete().eq('id', q.id)); await reload(); }); };
   const rename = (event) => { event.preventDefault(); run(async () => { must(await supabase.from('papers').update({ title: title.trim() }).eq('id', paper.id)); must(await supabase.from('tests').update({ title: title.trim() }).eq('paper_id', paper.id)); setRenaming(false); await reload(); }); };
   const duplicate = () => run(async () => {
-    const copy = must(await supabase.from('papers').insert({ title: `${paper.title} (copy)`.slice(0, 150), subject: paper.subject, grade: paper.grade, shuffle_questions: paper.shuffle_questions ?? false, monitoring: paper.monitoring ?? false }).select().single());
+    const copy = must(await supabase.from('papers').insert({ title: `${paper.title} (copy)`.slice(0, 150), subject: paper.subject, grade: paper.grade, shuffle_questions: paper.shuffle_questions ?? false, monitoring: paper.monitoring ?? false, timed: paper.timed ?? true }).select().single());
     if (questions.length) must(await supabase.from('questions').insert(questions.map(({ id, created_at, paper_id, ...q }) => ({ ...q, paper_id: copy.id }))));
     await reload();
     onOpen(copy.id);
@@ -393,6 +396,14 @@ export function PaperView({ paper, questions, tests, students, reload, now, onBa
       <div className="row">
         {student && questions.length > 0 && <button className="btn btn-primary btn-small" onClick={() => { const el = document.getElementById('give-test'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('input')?.focus({ preventScroll: true }); }}><Send size={15}/>Give to {firstName}</button>}
         <label className="inline-check shuffle-toggle" title="Each student gets the questions in a different random order"><input type="checkbox" checked={paper.shuffle_questions ?? false} disabled={busy} onChange={(e) => run(async () => { must(await supabase.from('papers').update({ shuffle_questions: e.target.checked }).eq('id', paper.id)); await reload(); })}/><Shuffle size={15}/>Shuffle order for each student</label>
+        <label className="inline-check shuffle-toggle" title="On: one question at a time, each with its own timer. Off: no time limit; students see all questions, answer in any order and submit when ready."><input type="checkbox" checked={paper.timed ?? true} disabled={busy} onChange={(e) => run(async () => {
+          const timed = e.target.checked;
+          must(await supabase.from('papers').update({ timed }).eq('id', paper.id));
+          // Only tests nobody has started yet change; a test already in progress keeps its rules.
+          const notStarted = tests.filter((t) => !firstOf(t.test_attempts)).map((t) => t.id);
+          if (notStarted.length) must(await supabase.from('tests').update({ timed }).in('id', notStarted));
+          await reload();
+        })}/><Clock size={15}/>Timer for each question</label>
         <label className="inline-check shuffle-toggle" title="Students must turn on camera & microphone; nothing is recorded, only flags like ‘face not visible for 20 s’"><input type="checkbox" checked={paper.monitoring ?? false} disabled={busy} onChange={(e) => run(async () => { must(await supabase.from('papers').update({ monitoring: e.target.checked }).eq('id', paper.id)); must(await supabase.from('tests').update({ monitoring: e.target.checked }).eq('paper_id', paper.id)); await reload(); })}/><Video size={15}/>Camera & microphone monitoring</label>
         <button className="btn btn-ghost btn-small" onClick={duplicate} disabled={busy}><Copy size={15}/>Duplicate</button>
         {!student && <button className="btn btn-ghost btn-small danger-text" onClick={removePaper} disabled={busy}><Trash2 size={15}/>Delete test</button>}

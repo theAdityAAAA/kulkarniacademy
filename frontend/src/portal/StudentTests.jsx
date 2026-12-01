@@ -65,7 +65,7 @@ export default function StudentTests({ tests, now, onStart }) {
       <span className="subject-tag">{t.subject}</span>
       <strong>{t.title}{(t.attempt_no ?? 1) > 1 && <span className="badge badge-accent attempt-badge">Attempt {t.attempt_no}</span>}</strong>
       {t.earlier.length > 0 && <span className="muted small">Earlier: {t.earlier.map((a) => `${percent(a)}%`).join(', ')}</span>}
-      <span className="muted small">{t.question_count} questions · {t.state === 'upcoming' ? `opens ${dateTimeLabel(t.opens_at)}` : `closes ${dateTimeLabel(t.closes_at)}`}</span>
+      <span className="muted small">{t.question_count} questions{t.timed === false ? ' · no time limit, submit when ready' : ''} · {t.state === 'upcoming' ? `opens ${dateTimeLabel(t.opens_at)}` : `closes ${dateTimeLabel(t.closes_at)}`}</span>
       {t.monitoring && t.state !== 'finished' && <span className="badge badge-muted cam-badge">📷 Camera & microphone needed</span>}
     </div>
     <div className="test-side">
