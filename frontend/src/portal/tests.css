@@ -399,3 +399,4 @@
 .ut-finish-early{justify-self:center;font-size:14px}
 .ut-jump{margin:0 4px}
 .file-pick.busy{opacity:.7;pointer-events:none}
+.auto-delete{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0 0}

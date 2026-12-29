@@ -2,7 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, CalendarClock, Check, ChevronDown, ClipboardList, Clock, Copy, FilePlus2, Lightbulb, Lock, Pencil, PenLine, RotateCcw, Send, Shuffle, Trash2, Upload, Video, X } from 'lucide-react';
 import { firstOf, must, supabase } from './supabase';
 import { Empty, FileLink, Notice, TEST_SUBJECTS, useAction } from './shared';
-import { dateTimeLabel, timeLabel as timeOnly } from './time';
+import { dateTimeLabel, dayLabel, timeLabel as timeOnly } from './time';
+
+// Tests never given to a student are deleted automatically this many days after they were last
+// created, edited or given (the backend's daily clean-up; see supabase/013_cleanup.sql).
+const UNUSED_DAYS = 15;
+const deletesOn = (paper) => (paper.last_used_at ? new Date(new Date(paper.last_used_at).getTime() + UNUSED_DAYS * 86400000) : null);
 import { QuestionForm, QuestionRow } from './PaperQuestions';
 import ImportQuestions from './ImportQuestions';
 
@@ -386,6 +391,7 @@ export function PaperView({ paper, questions, tests, students, reload, now, onBa
         : <p className="muted small">{student ? `Not given to ${firstName} yet.` : 'Not given to anyone yet.'}</p>}
     </section>
   </>;
+  const autoDelete = !tests.length && deletesOn(paper);
 
   return <div className="stack-lg">
     <div className="paper-head">
@@ -393,6 +399,7 @@ export function PaperView({ paper, questions, tests, students, reload, now, onBa
       {renaming ? <form className="rename" onSubmit={rename}><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={150} required aria-label="Test name" autoFocus/><button className="btn btn-primary btn-small" disabled={busy}>Save</button><button type="button" className="link-btn" onClick={() => { setRenaming(false); setTitle(paper.title); }}>Cancel</button></form>
         : <h2 className="paper-title">{paper.title}<button className="icon-btn" onClick={() => setRenaming(true)} aria-label="Rename test" title="Rename"><PenLine size={16}/></button></h2>}
       <p className="muted">{paper.subject}{paper.grade ? ` · ${paper.grade}` : ''} · {questions.length} question{questions.length === 1 ? '' : 's'} · given to {givenTo} student{givenTo === 1 ? "" : "s"}</p>
+      {autoDelete && <p className="hint auto-delete"><Clock size={15}/> Not given to anyone yet, so it will be deleted automatically after <strong>{dayLabel(autoDelete)}</strong>. Giving it to a student keeps it; editing it gives it another {UNUSED_DAYS} days.</p>}
       <div className="row">
         {student && questions.length > 0 && <button className="btn btn-primary btn-small" onClick={() => { const el = document.getElementById('give-test'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('input')?.focus({ preventScroll: true }); }}><Send size={15}/>Give to {firstName}</button>}
         <label className="inline-check shuffle-toggle" title="Each student gets the questions in a different random order"><input type="checkbox" checked={paper.shuffle_questions ?? false} disabled={busy} onChange={(e) => run(async () => { must(await supabase.from('papers').update({ shuffle_questions: e.target.checked }).eq('id', paper.id)); await reload(); })}/><Shuffle size={15}/>Shuffle order for each student</label>
@@ -460,7 +467,7 @@ export default function TestPapers({ papers, questions, tests, students, reload,
         const avg = done.length ? Math.round(done.reduce((s, t) => s + pct(firstOf(t.test_attempts)), 0) / done.length) : null;
         return <li key={p.id}><button className="paper-card" onClick={() => open(p.id)}>
           <span className="paper-main"><strong>{p.title}</strong><span className="muted small">{p.subject}{p.grade ? ` · ${p.grade}` : ''} · {questionsOf(p.id).length} questions</span></span>
-          <span className="paper-meta">{ts.length ? <><span>{done.length}/{ts.length} finished</span>{avg !== null && <span className="badge badge-success">avg {avg}%</span>}</> : <span className="badge badge-muted">Not given yet</span>}</span>
+          <span className="paper-meta">{ts.length ? <><span>{done.length}/{ts.length} finished</span>{avg !== null && <span className="badge badge-success">avg {avg}%</span>}</> : <span className="badge badge-muted" title={deletesOn(p) ? `Unused tests are deleted automatically after ${UNUSED_DAYS} days` : undefined}>Not given yet{deletesOn(p) ? ` · deletes after ${dayLabel(deletesOn(p))}` : ''}</span>}</span>
         </button></li>;
       })}</ul> : <Empty icon={ClipboardList} title="No tests yet">Create your first test with the form.</Empty>}
     </section>

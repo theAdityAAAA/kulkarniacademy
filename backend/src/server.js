@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { IMPORT_PATH, ImportError, importQuestions } from './importQuestions.js';
 import { blocked, clientIp, hit } from './rateLimit.js';
-import { cleanupStorage } from './cleanupStorage.js';
+import { cleanupStorage, deleteUnusedPapers, listAll } from './cleanupStorage.js';
 
 // Load backend/.env no matter which folder the server is started from.
 // (On Vercel there is no .env file; settings come from Environment Variables instead.)
@@ -171,6 +171,35 @@ async function createStudent(body) {
   return { id: data.user.id };
 }
 
+// Deletes a student completely: their login, profile and everything linked to them (classes, homework,
+// submissions, tests and results, practice, syllabus, attendance — the database removes these with
+// the profile), then every file they uploaded or were sent (all kept under "<student id>/" in storage).
+async function deleteStudent(id, confirmName) {
+  const { data: profile } = await admin.from('profiles').select('role, full_name').eq('id', id).maybeSingle();
+  if (profile?.role !== 'student') throw new HttpError(404, 'Student not found.');
+  if (text(confirmName, 80).toLowerCase() !== profile.full_name.trim().toLowerCase()) {
+    throw new HttpError(400, `Type the student’s full name (${profile.full_name}) to confirm.`);
+  }
+  let files = [];
+  try { files = await listAll(admin, 'homework', id); } catch (error) { console.error('listing student files failed:', String(error.message).slice(0, 200)); }
+  const { error } = await admin.auth.admin.deleteUser(id);
+  if (error && !/not.?found/i.test(error.message)) {
+    console.error('deleteUser failed:', error.message.slice(0, 300));
+    throw new HttpError(500, 'Couldn’t delete this student. Please try again.');
+  }
+  // In case the login was already gone, make sure the profile (and with it all their data) goes too.
+  const { error: profileError } = await admin.from('profiles').delete().eq('id', id);
+  if (profileError) throw new HttpError(500, 'The login was deleted but some of their data wasn’t. Please try again.');
+  let filesDeleted = 0;
+  const paths = files.map((f) => f.path);
+  for (let i = 0; i < paths.length; i += 100) {
+    const { data, error: removeError } = await admin.storage.from('homework').remove(paths.slice(i, i + 100));
+    if (removeError) console.error('removing student files failed:', removeError.message.slice(0, 200)); // the daily clean-up will catch them
+    else filesDeleted += data?.length ?? 0;
+  }
+  return { ok: true, filesDeleted };
+}
+
 async function listLogins() {
   const { data: students, error } = await admin.from('profiles').select('id').eq('role', 'student');
   if (error) throw new HttpError(500, error.message);
@@ -213,10 +242,18 @@ const routes = [
       await requireTeacher(req);
       const body = await readJson(req);
       const minAgeHours = Number.isFinite(body.minAgeHours) ? Math.min(720, Math.max(0, body.minAgeHours)) : 24;
-      try { return await cleanupStorage(admin, { dryRun: body.dryRun !== false, minAgeHours }); } catch (error) { throw new HttpError(502, error.message); }
+      const dryRun = body.dryRun !== false;
+      try {
+        const papers = await deleteUnusedPapers(admin, { dryRun }); // first, so their pictures are removed below
+        return { ...(await cleanupStorage(admin, { dryRun, minAgeHours })), ...papers };
+      } catch (error) { throw new HttpError(502, error.message); }
     },
   },
   { method: 'POST', path: /^\/api\/admin\/students$/, handler: async (req) => { await requireTeacher(req); return createStudent(await readJson(req)); }, status: 201 },
+  {
+    method: 'DELETE', path: new RegExp(`^/api/admin/students/(${UUID})$`),
+    handler: async (req, [id]) => { await requireTeacher(req); return deleteStudent(id, (await readJson(req)).confirmName); },
+  },
   {
     method: 'POST', path: new RegExp(`^/api/admin/students/(${UUID})/password$`),
     handler: async (req, [id]) => {

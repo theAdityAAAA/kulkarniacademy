@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookMarked, CalendarPlus, CheckCircle2, ClipboardCheck, Clock, FileText, KeyRound, LineChart, PenLine, Plus, Search, Send, ShieldCheck, Trophy, UserRound, Wand2, X } from 'lucide-react';
+import { BookMarked, CalendarPlus, CheckCircle2, ClipboardCheck, Clock, FileText, KeyRound, LineChart, PenLine, Plus, Search, Send, ShieldCheck, Trash2, Trophy, UserRound, Wand2, X } from 'lucide-react';
 import ParentReport from './ParentReport';
 import ProgressChart, { progressPoints } from './ProgressChart';
 import { BoardGradeFields } from './boards';
@@ -171,7 +171,36 @@ function ProgressTab({ student, data, now }) {
 }
 
 // ─── Profile ──────────────────────────────────────────────────────────────
-function ProfileTab({ student, login, now, reload }) {
+/** Deletes the student for good: login, all their data and files. Asks for their full name first. */
+function DeleteStudent({ student, onRemoved }) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const { busy, error, run } = useAction();
+  const matches = typed.trim().toLowerCase() === student.full_name.trim().toLowerCase();
+  const remove = (event) => {
+    event.preventDefault();
+    if (!matches) return;
+    run(async () => {
+      await api(`/admin/students/${student.id}`, { method: 'DELETE', body: { confirmName: typed.trim() } });
+      await onRemoved?.(student.full_name);
+    });
+  };
+  return <section className="card danger-zone">
+    <h2 className="card-title"><Trash2 size={20}/>Delete student</h2>
+    <p className="hint">For a student who has left. Deletes {first(student.full_name)}’s login and everything about them: classes, homework and their answers, tests and results, practice, syllabus progress and every file they uploaded or were sent. <strong>This can’t be undone.</strong> Test papers in your library stay.</p>
+    {!open ? <button type="button" className="btn btn-danger-ghost btn-small" onClick={() => setOpen(true)}><Trash2 size={15}/>Delete {first(student.full_name)}…</button>
+      : <form className="form" onSubmit={remove}>
+        <label>Type <strong>{student.full_name}</strong> to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus maxLength={80} aria-label="Student’s full name"/></label>
+        <Notice>{error}</Notice>
+        <div className="row">
+          <button className="btn btn-danger btn-small" disabled={busy || !matches}><Trash2 size={15}/>{busy ? 'Deleting…' : 'Delete forever'}</button>
+          <button type="button" className="btn btn-ghost btn-small" onClick={() => { setOpen(false); setTyped(''); }} disabled={busy}>Cancel</button>
+        </div>
+      </form>}
+  </section>;
+}
+
+function ProfileTab({ student, login, now, reload, onRemoved }) {
   const blank = () => ({ full_name: student.full_name, grade: student.grade ?? '', board: student.board ?? '', timezone: student.timezone, meeting_url: student.meeting_url ?? '' });
   const [form, setForm] = useState(blank);
   const [saved, setSaved] = useState('');
@@ -229,6 +258,7 @@ function ProfileTab({ student, login, now, reload }) {
           <button className="btn btn-ghost btn-small" disabled={pw.busy || !newPassword}>{pw.busy ? 'Saving…' : 'Set new password'}</button>
         </form>}
       </section>
+      <DeleteStudent student={student} onRemoved={onRemoved}/>
     </div>
   </div>;
 }
@@ -288,7 +318,7 @@ function HomeworkTab({ student, data, reload }) {
 
 const TABS = [['home', 'Home'], ['homework', 'Homework'], ['tests', 'Tests'], ['progress', 'Progress'], ['syllabus', 'Syllabus'], ['profile', 'Profile']];
 
-export default function StudentWorkspace({ student, data, login, now, reload, focus = null, tab, setTab }) {
+export default function StudentWorkspace({ student, data, login, now, reload, focus = null, tab, setTab, onRemoved }) {
   // Which test to open (or "give a test") when switching to the Tests tab.
   const [testFocus, setTestFocus] = useState(focus);
   useEffect(() => { if (focus) setTestFocus(focus); }, [focus?.at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -308,7 +338,7 @@ export default function StudentWorkspace({ student, data, login, now, reload, fo
       {tab === 'tests' && <TestsTab student={student} data={data} now={now} reload={reload} focus={testFocus}/>}
       {tab === 'progress' && <ProgressTab student={student} data={data} now={now}/>}
       {tab === 'syllabus' && <section className="card"><h2 className="card-title"><BookMarked size={20}/>Syllabus</h2><p className="hint">Click a topic once for Taught, twice for Mastered. {first(student.full_name)} and their parents see the same list.</p><SyllabusPanel student={student}/></section>}
-      {tab === 'profile' && <ProfileTab student={student} login={login} now={now} reload={reload}/>}
+      {tab === 'profile' && <ProfileTab student={student} login={login} now={now} reload={reload} onRemoved={onRemoved}/>}
     </div>
   </div>;
 }

@@ -103,6 +103,7 @@ export default function Teacher({ profile, onChangePassword = () => {} }) {
   const [logins, setLogins] = useState({});
   const [loginError, setLoginError] = useState('');
   const [adding, setAdding] = useState(false);
+  const [removed, setRemoved] = useState(''); // name of a student just deleted, for the confirmation
   const [focusPaper, setFocusPaper] = useState(null);
 
   const load = useCallback(async () => {
@@ -211,13 +212,15 @@ export default function Teacher({ profile, onChangePassword = () => {} }) {
     <main className="t-main">
       {route.view === 'students' && <div className="t-students">
         <StudentList students={data.students} selected={showAdd ? null : student?.id} badges={badges} adding={showAdd}
-          onSelect={(id) => { setAdding(false); navigate({ view: 'students', studentId: id, tab: id === student?.id ? route.tab : 'home' }); }}
+          onSelect={(id) => { setAdding(false); setRemoved(''); navigate({ view: 'students', studentId: id, tab: id === student?.id ? route.tab : 'home' }); }}
           onAdd={() => setAdding(true)}/>
         <section className="t-workspace">
+          {removed && <Notice kind="success">{`${removed} and all their data and files were deleted.`}</Notice>}
           {loginError && <Notice>{`${loginError} Adding students and resetting passwords need the backend.`}</Notice>}
           {showAdd ? <div className="t-add"><AddStudent reload={load} onCreated={loadLogins}/></div>
             : student ? <StudentWorkspace key={student.id} student={student} data={data} login={logins[student.id]} now={now} reload={load}
-                focus={focusPaper?.studentId === student.id ? focusPaper : null} tab={route.tab} setTab={(tab) => navigate({ studentId: student.id, tab })}/>
+                focus={focusPaper?.studentId === student.id ? focusPaper : null} tab={route.tab} setTab={(tab) => navigate({ studentId: student.id, tab })}
+                onRemoved={async (name) => { await load(); setRemoved(name); navigate({ view: 'students', studentId: null }); loadLogins(); }}/>
             : <Empty icon={Users} title="Student not found">They may have been removed. Pick someone from the list.</Empty>}
         </section>
       </div>}

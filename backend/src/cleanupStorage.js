@@ -11,7 +11,7 @@
 const BUCKETS = ['homework', 'question-images', 'question-imports'];
 const PAGE = 1000;
 
-async function listAll(admin, bucket, prefix = '', out = []) {
+export async function listAll(admin, bucket, prefix = '', out = []) {
   for (let offset = 0; ; offset += PAGE) {
     const { data, error } = await admin.storage.from(bucket).list(prefix, { limit: PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
     if (error) throw new Error(`Could not list ${bucket}: ${error.message}`);
@@ -42,6 +42,40 @@ async function referencedPaths(admin) {
   await pageThrough('attempt_answers', 'given_files', (r) => (r.given_files ?? []).forEach((p) => refs.homework.add(p)));
   await pageThrough('questions', 'image_path', (r) => r.image_path && refs['question-images'].add(r.image_path));
   return refs;
+}
+
+// Test papers nobody has used for UNUSED_PAPER_DAYS are deleted. "Used" = given to a student (it has tests),
+// or created / edited / given / un-given recently (papers.last_used_at, kept up to date by the database).
+// A paper with student results is never deleted here, since that would delete the results too.
+// Their question pictures become unused files and are removed by cleanupStorage straight after.
+export const UNUSED_PAPER_DAYS = 15;
+export async function deleteUnusedPapers(admin, { dryRun = true, days = UNUSED_PAPER_DAYS, onlyTitleMatching = null } = {}) {
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+  let query = admin.from('papers').select('id').lt('last_used_at', cutoff).limit(500);
+  if (onlyTitleMatching) query = query.like('title', `%${onlyTitleMatching}%`);
+  const { data: old, error } = await query;
+  if (error) {
+    if (/last_used_at|does not exist|schema cache/i.test(error.message)) return { unusedPapers: 0, papersDeleted: 0 }; // 013 not run yet
+    throw new Error(`Could not read papers: ${error.message}`);
+  }
+  if (!old.length) return { unusedPapers: 0, papersDeleted: 0 };
+  const ids = old.map((p) => p.id);
+  const given = new Set();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error: testsError } = await admin.from('tests').select('paper_id').in('paper_id', ids.slice(i, i + 100));
+    if (testsError) throw new Error(`Could not read tests: ${testsError.message}`);
+    data.forEach((t) => given.add(t.paper_id));
+  }
+  const unused = ids.filter((id) => !given.has(id));
+  if (dryRun || !unused.length) return { unusedPapers: unused.length, papersDeleted: 0 };
+  let papersDeleted = 0;
+  for (let i = 0; i < unused.length; i += 100) {
+    // Checked again while deleting: a paper given or edited a moment ago has a new last_used_at and is skipped.
+    const { data, error: deleteError } = await admin.from('papers').delete().in('id', unused.slice(i, i + 100)).lt('last_used_at', cutoff).select('id');
+    if (deleteError) throw new Error(`Could not delete unused papers: ${deleteError.message}`);
+    papersDeleted += data?.length ?? 0;
+  }
+  return { unusedPapers: unused.length, papersDeleted };
 }
 
 // `onlyMatching` (tests only, not reachable from the website) limits removal to file paths containing that text.
